@@ -21,13 +21,14 @@ export function Dashboard({ onStart }: DashboardProps) {
 
   // Load persisted settings into the store on mount
   useEffect(() => {
-    settingsService.load().then((settings) => {
-      useWorkspaceStore.setState({
-        projects: settings.projects || [],
-        generatedOutputDir: settings.last_output_dir || null,
-        recentExportDirs: settings.recent_export_dirs || [],
+    settingsService
+      .load()
+      .then((settings) => {
+        useWorkspaceStore.getState().hydrateFromSettings(settings);
+      })
+      .catch((err) => {
+        console.debug("[Snapshort:Dashboard] Skipping settings load:", err);
       });
-    });
   }, []);
 
   const handleStart = async (pathOverride?: string) => {

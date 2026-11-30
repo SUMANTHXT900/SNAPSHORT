@@ -1,7 +1,26 @@
 use crate::engine::models::scp_document::ScpDocument;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+
+const SINGLE_PASS_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
+const STREAM_BUF_SIZE: usize = 128 * 1024;
+
+fn max_backtick_run(bytes: &[u8]) -> usize {
+    let mut max_backticks = 0;
+    let mut current = 0;
+    for &byte in bytes {
+        if byte == b'`' {
+            current += 1;
+            if current > max_backticks {
+                max_backticks = current;
+            }
+        } else {
+            current = 0;
+        }
+    }
+    max_backticks
+}
 
 pub fn render_markdown(
     doc: &ScpDocument,
@@ -48,6 +67,8 @@ pub fn render_markdown(
     write!(writer, "## File Contents\n\n")?;
 
     let root_dir = Path::new(&doc.metadata.root_directory);
+    let mut scratch = Vec::with_capacity(64 * 1024);
+    let mut stream_buf = vec![0u8; STREAM_BUF_SIZE];
 
     for b in &part.files {
         write!(
@@ -58,37 +79,49 @@ pub fn render_markdown(
 
         let file_path = root_dir.join(&b.path);
         if let Ok(mut file) = File::open(&file_path) {
-            use std::io::{Read, Seek, SeekFrom};
+            let lang_tag = b.language.to_lowercase();
+            if b.size_bytes <= SINGLE_PASS_LIMIT_BYTES {
+                scratch.clear();
+                file.read_to_end(&mut scratch)?;
+                let fence_len = std::cmp::max(3, max_backtick_run(&scratch) + 1);
+                let fence = "`".repeat(fence_len);
 
-            // Pass 1: scan for max backticks
-            let mut max_backticks = 0;
-            let mut current_backticks = 0;
-            let mut buf = [0u8; 128 * 1024];
-            while let Ok(n) = file.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                for &byte in &buf[..n] {
-                    if byte == b'`' {
-                        current_backticks += 1;
-                        if current_backticks > max_backticks {
-                            max_backticks = current_backticks;
+                write!(writer, "{} {}\n", fence, lang_tag)?;
+                writer.write_all(&scratch)?;
+                write!(writer, "\n{}\n\n", fence)?;
+            } else {
+                // Large file fallback: two-pass streaming to avoid high memory usage.
+                let mut max_backticks = 0;
+                let mut current_backticks = 0;
+                while let Ok(n) = file.read(&mut stream_buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    for &byte in &stream_buf[..n] {
+                        if byte == b'`' {
+                            current_backticks += 1;
+                            if current_backticks > max_backticks {
+                                max_backticks = current_backticks;
+                            }
+                        } else {
+                            current_backticks = 0;
                         }
-                    } else {
-                        current_backticks = 0;
                     }
                 }
+
+                let fence_len = std::cmp::max(3, max_backticks + 1);
+                let fence = "`".repeat(fence_len);
+
+                write!(writer, "{} {}\n", fence, lang_tag)?;
+                file.seek(SeekFrom::Start(0))?;
+                while let Ok(n) = file.read(&mut stream_buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    writer.write_all(&stream_buf[..n])?;
+                }
+                write!(writer, "\n{}\n\n", fence)?;
             }
-
-            let fence_len = std::cmp::max(3, max_backticks + 1);
-            let fence = "`".repeat(fence_len);
-
-            write!(writer, "{} {}\n", fence, b.language.to_lowercase())?;
-
-            let _ = file.seek(SeekFrom::Start(0));
-            io::copy(&mut file, writer)?;
-
-            write!(writer, "\n{}\n\n", fence)?;
         } else {
             write!(
                 writer,

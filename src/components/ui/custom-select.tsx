@@ -30,9 +30,17 @@ export function CustomSelect({
   className,
 }: CustomSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
+
+  useEffect(() => {
+    if (isOpen) {
+      const idx = options.findIndex((o) => o.value === value);
+      setHighlightedIndex(idx >= 0 ? idx : 0);
+    }
+  }, [isOpen, options, value]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -42,7 +50,18 @@ export function CustomSelect({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isOpen) return;
       if (event.key === "Escape") {
+        setIsOpen(false);
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setHighlightedIndex((i) => (i + 1) % Math.max(options.length, 1));
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setHighlightedIndex((i) => (i - 1 + options.length) % Math.max(options.length, 1));
+      } else if (event.key === "Enter" && highlightedIndex >= 0 && options[highlightedIndex]) {
+        event.preventDefault();
+        onChange(options[highlightedIndex].value);
         setIsOpen(false);
       }
     };
@@ -56,40 +75,38 @@ export function CustomSelect({
       document.removeEventListener("mousedown", handleOutsideClick);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, options, highlightedIndex, onChange]);
 
   return (
     <div className={cn("relative w-full", className)} ref={containerRef}>
-      {/* ── Trigger Button (OLED Black & Borderless) ──────── */}
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         className={cn(
-          "group flex w-full items-center justify-between gap-2.5 rounded-xl bg-black py-2.5 pl-3.5 pr-2 text-left text-sm text-ink outline-none transition-all duration-200 shadow-[0_4px_20px_rgba(0,0,0,0.8)]",
+          "group flex w-full items-center justify-between gap-2.5 rounded-xl border bg-surface py-2.5 pl-3.5 pr-2 text-left text-sm text-ink shadow-sm outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-accent/60",
           isOpen
-            ? "bg-black shadow-[0_0_20px_rgba(37,99,235,0.25)] text-ink-bright"
-            : "hover:bg-black hover:shadow-[0_0_15px_rgba(37,99,235,0.15)]"
+            ? "border-accent"
+            : "border-hairline hover:border-faint",
         )}
       >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {selectedOption?.icon || leftIcon}
           <span className={cn("truncate font-medium", !selectedOption && "text-muted")}>
             {selectedOption ? selectedOption.label : placeholder}
           </span>
         </div>
 
-        {/* ── Highlighted Dropdown Indicator (Borderless Glow) ── */}
         <span
           className={cn(
             "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
             highlightArrow
-              ? "bg-accent/20 text-accent shadow-[0_0_12px_rgba(37,99,235,0.25)] group-hover:bg-accent/30 group-hover:shadow-[0_0_18px_rgba(37,99,235,0.4)]"
+              ? "bg-accent-soft text-accent group-hover:bg-accent/20"
               : "bg-transparent text-muted group-hover:text-ink",
-            isOpen && "bg-accent/35 text-accent shadow-[0_0_20px_rgba(37,99,235,0.5)]"
+            isOpen && "bg-accent/25 text-accent",
           )}
-          title="Click to change selection"
+          aria-hidden="true"
         >
           <ChevronDown
             className={cn("h-3.5 w-3.5 transition-transform duration-200", isOpen && "rotate-180")}
@@ -97,7 +114,6 @@ export function CustomSelect({
         </span>
       </button>
 
-      {/* ── Popover Options Menu (Pure OLED Black) ──────────── */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -105,27 +121,31 @@ export function CustomSelect({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute left-0 right-0 top-full z-[999] mt-2 max-h-60 overflow-y-auto rounded-xl bg-black p-1.5 shadow-[0_15px_50px_rgba(0,0,0,1),0_0_25px_rgba(37,99,235,0.12)] backdrop-blur-none custom-scrollbar"
+            className="absolute left-0 right-0 top-full z-popover mt-2 max-h-60 overflow-y-auto rounded-xl border border-hairline bg-elevated p-1.5 shadow-lg custom-scrollbar"
           >
             <div className="space-y-0.5" role="listbox">
-              {options.map((option) => {
+              {options.map((option, idx) => {
                 const isSelected = option.value === value;
+                const isHighlighted = idx === highlightedIndex;
                 return (
                   <button
                     key={option.value}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    onMouseEnter={() => setHighlightedIndex(idx)}
                     onClick={(e) => {
                       e.stopPropagation();
                       onChange(option.value);
                       setIsOpen(false);
                     }}
                     className={cn(
-                      "group/opt flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-all duration-150 my-0.5",
+                      "group/opt my-0.5 flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors duration-150",
                       isSelected
-                        ? "bg-accent/20 font-semibold text-accent shadow-[0_2px_12px_rgba(37,99,235,0.2)]"
-                        : "text-ink hover:bg-accent/10 hover:text-ink-bright"
+                        ? "bg-accent-soft font-semibold text-accent"
+                        : isHighlighted
+                          ? "bg-accent-muted text-ink"
+                          : "text-ink hover:bg-accent-muted",
                     )}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -133,7 +153,7 @@ export function CustomSelect({
                         <span
                           className={cn(
                             "shrink-0 transition-colors",
-                            isSelected ? "text-accent" : "text-muted group-hover/opt:text-accent"
+                            isSelected ? "text-accent" : "text-muted group-hover/opt:text-accent",
                           )}
                         >
                           {option.icon}
@@ -145,7 +165,7 @@ export function CustomSelect({
                           <span
                             className={cn(
                               "mt-0.5 truncate text-xs transition-colors",
-                              isSelected ? "text-accent/85" : "text-muted group-hover/opt:text-muted/90"
+                              isSelected ? "text-accent/85" : "text-muted",
                             )}
                           >
                             {option.description}
@@ -154,7 +174,7 @@ export function CustomSelect({
                       </div>
                     </div>
                     {isSelected && (
-                      <Check className="h-4 w-4 shrink-0 text-accent ml-2 animate-in fade-in zoom-in duration-150" />
+                      <Check className="ml-2 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
                     )}
                   </button>
                 );

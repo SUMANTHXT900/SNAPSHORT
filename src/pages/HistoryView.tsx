@@ -1,7 +1,7 @@
 import { RecentSnapshots } from "@/components/RecentSnapshots";
 import { History, Trash2 } from "lucide-react";
 import { useWorkspaceStore } from "@/store/workspace-store";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 interface HistoryViewProps {
@@ -12,16 +12,22 @@ export function HistoryView({ onSelect }: HistoryViewProps) {
   const projects = useWorkspaceStore((s) => s.projects);
   const clearProjects = useWorkspaceStore((s) => s.clearProjects);
   const [confirmClear, setConfirmClear] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const handleClearAll = async () => {
     if (!confirmClear) {
-      // First click: arm the button
       setConfirmClear(true);
-      // Auto-disarm after 3 s if user doesn't confirm
-      setTimeout(() => setConfirmClear(false), 3000);
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setConfirmClear(false), 3000);
       return;
     }
-    // Second click: actually clear
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
     await clearProjects();
     setConfirmClear(false);
   };
@@ -32,7 +38,7 @@ export function HistoryView({ onSelect }: HistoryViewProps) {
       <div className="mb-8 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted">
-            <History className="h-5 w-5 text-accent" />
+            <History className="h-5 w-5 text-accent" aria-hidden="true" />
           </div>
           <div>
             <h1 className="font-headline text-2xl font-bold tracking-tight text-ink">
@@ -40,8 +46,8 @@ export function HistoryView({ onSelect }: HistoryViewProps) {
             </h1>
             <p className="text-sm text-muted mt-1">
               Click any row to re-open that project.
-              Hover a row to reveal the&nbsp;
-              <Trash2 className="inline h-3 w-3 relative -top-px" strokeWidth={2} />
+              Hover or focus a row to reveal the&nbsp;
+              <Trash2 className="inline h-3 w-3 relative -top-px" strokeWidth={2} aria-hidden="true" />
               &nbsp;delete button.
             </p>
           </div>
@@ -50,18 +56,19 @@ export function HistoryView({ onSelect }: HistoryViewProps) {
         {/* Clear all button — two-step confirmation */}
         {projects.length > 0 && (
           <button
+            type="button"
             onClick={handleClearAll}
             className={cn(
               "flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5",
               "font-label text-xs font-medium tracking-wide transition-all duration-150",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/50",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/50",
               confirmClear
-                ? "bg-red-500/10 text-red-400 ring-1 ring-red-400/30 animate-pulse"
-                : "text-muted hover:text-red-400 hover:bg-red-500/10",
+                ? "bg-danger/10 text-danger ring-1 ring-danger/30"
+                : "text-muted hover:text-danger hover:bg-danger/10",
             )}
             title={confirmClear ? "Click again to confirm" : "Clear all history"}
           >
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
             {confirmClear ? "Confirm clear?" : "Clear all"}
           </button>
         )}
@@ -81,22 +88,25 @@ function HistoryTabs({ onSelect }: { onSelect: (path: string) => void }) {
   return (
     <div className="rounded-xl border border-hairline bg-surface shadow-sm overflow-hidden">
       {/* Tab bar */}
-      <div className="flex border-b border-hairline">
+      <div className="flex border-b border-hairline" role="tablist" aria-label="History filter">
         {(["all", "snapshots"] as const).map((t) => (
           <button
             key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
             onClick={() => setTab(t)}
             className={cn(
-              "flex items-center gap-2 px-5 py-3 font-label text-xs font-semibold uppercase tracking-wider transition-colors",
+              "flex items-center gap-2 px-5 py-3 font-label text-xs font-semibold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60",
               tab === t
                 ? "border-b-2 border-accent text-accent -mb-px"
                 : "text-muted hover:text-ink",
             )}
           >
             {t === "all" ? (
-              <>All Projects <span className="rounded-full bg-hairline px-1.5 py-0.5 font-mono text-[10px] text-faint">{projects.length}</span></>
+              <>All Projects <span className="rounded-full bg-field px-1.5 py-0.5 font-mono text-[10px] text-faint">{projects.length}</span></>
             ) : (
-              <>Snapshots only <span className="rounded-full bg-hairline px-1.5 py-0.5 font-mono text-[10px] text-faint">{snapshotCount}</span></>
+              <>Snapshots only <span className="rounded-full bg-field px-1.5 py-0.5 font-mono text-[10px] text-faint">{snapshotCount}</span></>
             )}
           </button>
         ))}

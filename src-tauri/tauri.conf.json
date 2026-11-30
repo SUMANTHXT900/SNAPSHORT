@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Snapshort",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "ai.commandcode.snapshort",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -42,7 +42,10 @@
       "endpoints": [
         "https://github.com/SUMANTHXT900/SNAPSHORT/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY4MTE0Mzc4M0YwQjg5MEMKUldRTWlRcy9lRU1SK0Z5b0hNeFJMamhpVlpCMjVQbTN2K21kMVlpVnE5OXAzVGpSWVhpT1BTY2MK"
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY4MTE0Mzc4M0YwQjg5MEMKUldRTWlRcy9lRU1SK0Z5b0hNeFJMamhpVlpCMjVQbTN2K21kMVlpVnE5OXAzVGpSWVhpT1BTY2MK",
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

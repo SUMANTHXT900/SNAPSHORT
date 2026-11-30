@@ -1,6 +1,6 @@
 [package]
 name = "snapshort"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local-first LLM context packaging tool"
 authors = ["SAI SUMANTH"]
 edition = "2021"

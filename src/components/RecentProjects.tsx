@@ -40,25 +40,26 @@ export function RecentProjects({ onSelect, limit = 5 }: RecentProjectsProps) {
 
       <div className="-mx-2">
         {visible.map((project, i) => (
-          <div
+          <button
             key={project.id}
+            type="button"
             onClick={() => onSelect?.(project.project_path)}
             className={cn(
-              "group flex cursor-pointer items-center justify-between rounded-lg px-2 py-3 transition-colors hover:bg-accent-muted",
+              "group flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-3 text-left transition-colors hover:bg-accent-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
               i < visible.length - 1 && "border-b border-hairline",
             )}
           >
-            <div className="flex items-center gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               {project.has_snapshot ? (
-                <Archive className="h-5 w-5 shrink-0 text-accent/60 group-hover:text-accent transition-colors" strokeWidth={2} />
+                <Archive className="h-5 w-5 shrink-0 text-accent/70 transition-colors group-hover:text-accent" strokeWidth={2} aria-hidden="true" />
               ) : (
-                <Folder className="h-5 w-5 shrink-0 text-muted group-hover:text-ink transition-colors" strokeWidth={2} />
+                <Folder className="h-5 w-5 shrink-0 text-muted transition-colors group-hover:text-ink" strokeWidth={2} aria-hidden="true" />
               )}
               <div className="min-w-0">
-                <p className="font-sans text-sm font-medium text-ink">
+                <p className="font-sans text-sm font-medium text-ink truncate">
                   {formatName(project.project_path)}
                 </p>
-                <p className="mt-1 font-label text-xs text-muted truncate max-w-[320px]">
+                <p className="mt-1 max-w-[420px] truncate font-label text-xs text-muted">
                   {project.project_path}
                 </p>
               </div>
@@ -70,8 +71,9 @@ export function RecentProjects({ onSelect, limit = 5 }: RecentProjectsProps) {
                 "group-hover:translate-x-0 group-hover:opacity-100",
               )}
               strokeWidth={2}
+              aria-hidden="true"
             />
-          </div>
+          </button>
         ))}
       </div>
     </section>

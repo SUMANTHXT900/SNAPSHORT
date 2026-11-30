@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { CheckCircle2, FolderOpen, Copy, Plus, X } from "lucide-react";
+import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { Button } from "@/components/ui/button";
 
@@ -12,9 +14,19 @@ export function SuccessOverlay() {
   const fileCount = result?.files_included ?? 0;
   const packageCount = result?.package_count ?? 0;
 
+  useEffect(() => {
+    if (!showSuccess) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") dismissSuccess();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showSuccess, dismissSuccess]);
+
   const handleCopyPath = async () => {
     if (outputPaths.length > 0) {
       await navigator.clipboard.writeText(outputPaths[0]);
+      toast.success("Output path copied to clipboard");
     }
   };
 
@@ -25,15 +37,14 @@ export function SuccessOverlay() {
   const handleOpenFolder = async () => {
     if (outputPaths.length > 0) {
       try {
-        // Try to use the Tauri opener plugin to reveal the file in the file explorer
         const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
         await revealItemInDir(outputPaths[0]);
       } catch {
-        // Fallback: copy the directory path to clipboard so user can navigate there
         const path = outputPaths[0];
         const sepIdx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
         const dir = sepIdx >= 0 ? path.substring(0, sepIdx) : path;
         await navigator.clipboard.writeText(dir);
+        toast.info("Copied output folder path to clipboard");
       }
     }
   };
@@ -42,6 +53,9 @@ export function SuccessOverlay() {
     <AnimatePresence>
       {showSuccess && (
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="success-overlay-title"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -56,18 +70,22 @@ export function SuccessOverlay() {
             className="relative flex w-full max-w-md flex-col items-center gap-6 rounded-2xl border border-hairline bg-surface p-8 shadow-xl"
           >
             <button
+              type="button"
               onClick={dismissSuccess}
-              className="absolute right-4 top-4 rounded-md p-1 text-muted transition-colors hover:text-ink hover:bg-elevated/60"
+              aria-label="Close"
+              className="absolute right-4 top-4 rounded-md p-1 text-muted transition-colors hover:bg-elevated/60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
 
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-success/10">
-              <CheckCircle2 className="h-10 w-10 text-success" strokeWidth={1.5} />
+              <CheckCircle2 className="h-10 w-10 text-success" strokeWidth={1.5} aria-hidden="true" />
             </div>
 
             <div className="text-center">
-              <h2 className="text-xl font-semibold text-ink">Snapshot Generated</h2>
+              <h2 id="success-overlay-title" className="text-xl font-semibold text-ink">
+                Snapshot Generated
+              </h2>
               <p className="mt-2 text-sm text-muted">
                 Successfully packaged {fileCount.toLocaleString()} files into {packageCount} package{packageCount !== 1 ? "s" : ""}
               </p>

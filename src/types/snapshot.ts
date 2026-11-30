@@ -96,6 +96,7 @@ export interface SnapshotRequest {
   line_threshold: number;
   excluded_paths: string[];
   force_included_paths: string[];
+  global_excludes?: string[];
   output_file_name?: string;
 }
 
@@ -124,6 +125,8 @@ export interface AppSettings {
   exclude_node_modules: boolean;
   include_hidden: boolean;
   include_binary: boolean;
+  enable_splitting?: boolean;
+  line_threshold?: number;
   last_output_dir: string | null;
   projects: SnapshotSummary[];
   global_excludes: string[];

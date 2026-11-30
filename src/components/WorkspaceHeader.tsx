@@ -34,46 +34,74 @@ export function WorkspaceHeader({ onBack, projectName, projectPath, loading }: W
   const tokensPerFile = selected > 0 ? `~ ${formatTokens(Math.round(tokens / selected))} per file` : "—";
 
   const statItems = [
-    { label: "Selected Files", value: selected.toLocaleString(), sub: pct(selected, total), icon: Folder, color: "text-emerald-400", dot: "bg-emerald-400" },
-    { label: "Ignored Files", value: ignored.toLocaleString(), sub: pct(ignored, total), icon: FileText, color: "text-blue-400", dot: "bg-blue-400" },
-    { label: "Estimated Tokens", value: formatTokens(tokens), sub: tokensPerFile, icon: Hash, color: "text-violet-400", dot: "bg-violet-400" },
-    { label: "Output Size", value: formatBytes(sizeBytes), sub: "Snapshot", icon: Database, color: "text-yellow-400", dot: "bg-yellow-400" },
+    {
+      label: "Selected Files",
+      value: selected.toLocaleString(),
+      sub: pct(selected, total),
+      icon: Folder,
+      color: "text-emerald-600 dark:text-emerald-400",
+      dot: "bg-emerald-500 dark:bg-emerald-400",
+    },
+    {
+      label: "Ignored Files",
+      value: ignored.toLocaleString(),
+      sub: pct(ignored, total),
+      icon: FileText,
+      color: "text-blue-600 dark:text-blue-400",
+      dot: "bg-blue-500 dark:bg-blue-400",
+    },
+    {
+      label: "Estimated Tokens",
+      value: formatTokens(tokens),
+      sub: tokensPerFile,
+      icon: Hash,
+      color: "text-violet-600 dark:text-violet-400",
+      dot: "bg-violet-500 dark:bg-violet-400",
+    },
+    {
+      label: "Output Size",
+      value: formatBytes(sizeBytes),
+      sub: "Snapshot",
+      icon: Database,
+      color: "text-amber-600 dark:text-yellow-400",
+      dot: "bg-amber-500 dark:bg-yellow-400",
+    },
   ];
 
   return (
-    <header className="flex h-[100px] shrink-0 items-center justify-between border-b border-hairline bg-canvas px-6">
+    <header className="flex h-20 shrink-0 items-center justify-between gap-4 border-b border-hairline bg-canvas px-6">
       <WorkspaceNavigation
         projectName={projectName}
         projectPath={projectPath}
         onBack={onBack}
       />
 
-      <div className="flex flex-1 items-center justify-center gap-10">
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-5 lg:justify-center lg:gap-9">
         {loading
           ? <SkeletonStats />
           : statItems.map((stat, i) => (
               <div
                 key={stat.label}
-                className={cn("flex items-start gap-4", i > 0 && "border-l border-hairline pl-10")}
+                className={cn("flex shrink-0 items-start gap-3", i > 0 && "border-l border-hairline pl-5 lg:pl-9")}
               >
-                <div className={cn("mt-1", stat.color)}>
-                  <stat.icon className="h-5 w-5" strokeWidth={1.75} />
+                <div className={cn("mt-0.5", stat.color)}>
+                  <stat.icon className="h-4 w-4 lg:h-5 lg:w-5" strokeWidth={1.75} aria-hidden="true" />
                 </div>
                 <div className="flex flex-col">
-                  <span className="mb-1 font-label text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  <span className="mb-1 font-label text-[10px] font-semibold uppercase tracking-wider text-muted lg:text-[11px]">
                     {stat.label}
                   </span>
-                  <span className="text-xl font-semibold leading-none text-ink">{stat.value}</span>
+                  <span className="tabular-nums text-lg font-semibold leading-none text-ink lg:text-xl">
+                    {stat.value}
+                  </span>
                   <div className="mt-1.5 flex items-center gap-1.5">
-                    <span className={cn("h-2 w-2 rounded-full", stat.dot)} />
-                    <span className="text-xs text-faint">{stat.sub}</span>
+                    <span className={cn("h-1.5 w-1.5 rounded-full lg:h-2 lg:w-2", stat.dot)} aria-hidden="true" />
+                    <span className="whitespace-nowrap text-[11px] text-faint lg:text-xs">{stat.sub}</span>
                   </div>
                 </div>
               </div>
             ))}
       </div>
-
-      <div className="w-10" />
     </header>
   );
 }

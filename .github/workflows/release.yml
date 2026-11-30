@@ -5,32 +5,56 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   release-windows:
     permissions:
       contents: write
     runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Verify Tag & App Version Match
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          Write-Host "Tag: $tagVersion | package.json: $pkgVersion | tauri.conf.json: $tauriVersion"
+          if ($pkgVersion -ne $tagVersion -or $tauriVersion -ne $tagVersion) {
+            Write-Error "Version mismatch! Tag ($tagVersion) must match package.json ($pkgVersion) and tauri.conf.json ($tauriVersion) for auto-updater latest.json to work."
+            exit 1
+          }
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: '22'
           cache: 'npm'
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Rust Cache
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: 'windows-msi-release'
+          cache-on-failure: true
 
       - name: Install Frontend Dependencies
-        run: npm ci
-        # If npm ci fails due to package-lock mismatches, replace with: npm install
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Build & Publish Tauri Release
         uses: tauri-apps/tauri-action@v0
@@ -44,7 +68,13 @@ jobs:
           releaseBody: |
             ### ⚡ Snapshort Desktop Release (${{ github.ref_name }})
             Download the Windows installer (`.msi`) below to install Snapshort.
-            
-            *This release includes automated updater artifacts (`latest.json` & `.msi.zip.sig`) for seamless in-app auto-updating.*
+
+            **Highlights in this release:**
+            - **Faster Rust Engine & Non-Blocking Scans:** Async Tauri scan/export commands, `O(1)` exclude & override matching, skipped unused hashing/ignored reads, and buffered/single-pass rendering with full XML escaping.
+            - **Snappier Workspace UI:** `O(N)` file tree building, deferred fuzzy search, synced global excludes, and code-split Vite bundles.
+            - **Theme, Layout & Accessibility Polish:** Full Light & OLED Dark theme parity with a Settings theme selector, aligned virtualized file tree columns, and keyboard-accessible controls.
+            - **Reliable Auto-Updater & Faster CI/CD:** Single-flight updater checks with clean resource disposal, Windows passive MSI upgrades, ThinLTO builds, and Node 24-native actions.
+
+            *Includes automated updater artifacts (`latest.json` & `.msi.sig`) for seamless in-app auto-updating.*
           releaseDraft: false
           prerelease: false

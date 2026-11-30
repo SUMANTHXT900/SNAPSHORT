@@ -1,5 +1,7 @@
 import { cn } from "@/lib/utils";
 
+const SKELETON_ROW_WIDTHS = [132, 88, 164, 112, 148, 76, 180, 104, 140, 92, 168, 120, 152, 84, 136];
+
 export function SkeletonTree() {
   return (
     <div className="flex-1 animate-pulse overflow-hidden px-2 py-4">
@@ -13,13 +15,13 @@ export function SkeletonTree() {
         
         {/* Children mock */}
         <div className="ml-5 mt-2 flex flex-col gap-2 border-l border-hairline pl-5">
-          {Array.from({ length: 15 }).map((_, i) => (
+          {SKELETON_ROW_WIDTHS.map((width, i) => (
             <div key={i} className="flex items-center gap-3 py-1.5" style={{ opacity: 1 - i * 0.05 }}>
               <div className="h-4 w-4 shrink-0 rounded bg-accent/10" />
               <div className="h-4 w-4 shrink-0 rounded bg-muted/10" />
               <div
                 className="h-4 rounded bg-muted/10"
-                style={{ width: `${Math.max(40, Math.random() * 200)}px` }}
+                style={{ width: `${width}px` }}
               />
             </div>
           ))}

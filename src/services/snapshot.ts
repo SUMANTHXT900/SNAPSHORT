@@ -24,6 +24,7 @@ export const snapshotService = {
         excludeNodeModules: config?.exclude_node_modules ?? true,
         includeHidden: config?.include_hidden ?? false,
         includeBinary: config?.include_binary ?? false,
+        globalExcludes: config?.global_excludes ?? [],
       });
       console.log("[Snapshort:snapshotService.scan] got", result.file_count, "files, stats:", result.statistics);
       return result;

@@ -1,8 +1,55 @@
 use crate::engine::models::raw_project::{RawEntry, RawProject};
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tracing::info;
+
+const COMMON_EXCLUDED_DIRS: &[&str] = &[
+    "node_modules",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    "coverage",
+    "vendor",
+    "__pycache__",
+    ".pytest_cache",
+    ".venv",
+    "venv",
+    "env",
+    ".tox",
+    ".idea",
+];
+
+struct ExcludeMatcher {
+    exact: HashSet<String>,
+    suffixes: Vec<String>,
+}
+
+impl ExcludeMatcher {
+    fn from_list(items: &[String]) -> Self {
+        let mut exact = HashSet::with_capacity(items.len());
+        let mut suffixes = Vec::new();
+        for item in items {
+            let trimmed = item.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with('.') {
+                suffixes.push(trimmed.to_string());
+            }
+            exact.insert(trimmed.to_string());
+        }
+        Self { exact, suffixes }
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.exact.contains(name) || self.suffixes.iter().any(|s| name.ends_with(s.as_str()))
+    }
+}
 
 pub struct ScannerConfig {
     pub root: std::path::PathBuf,
@@ -49,6 +96,11 @@ impl Scanner {
     pub fn scan(&self) -> Result<RawProject, ScannerError> {
         let root = &self.config.root;
         let root_str = root.to_string_lossy().to_string();
+
+        if !root.exists() || !root.is_dir() {
+            return Err(ScannerError::RootNotFound(root_str));
+        }
+
         info!("[Scanner] Walking directory: {}", root_str);
 
         let mut entries = Vec::new();
@@ -65,41 +117,23 @@ impl Scanner {
         builder.git_exclude(self.config.respect_gitignore);
         builder.follow_links(self.config.follow_symlinks);
 
-        // Clone global_excludes and exclude_common for use inside the closure
-        let global_excludes = self.config.global_excludes.clone();
+        let matcher = ExcludeMatcher::from_list(&self.config.global_excludes);
         let exclude_common = self.config.exclude_common;
+        let common_dirs: HashSet<&'static str> = if exclude_common {
+            COMMON_EXCLUDED_DIRS.iter().copied().collect()
+        } else {
+            HashSet::new()
+        };
 
         builder.filter_entry(move |entry| {
             let name = entry.file_name().to_string_lossy();
 
-            // Check global excludes for exact name match (useful for directories like 'node_modules', 'build', '.venv')
-            // or extension match for files. But WalkBuilder filter drops the entire subtree if a directory matches.
-            if global_excludes
-                .iter()
-                .any(|ext| ext == &name || (ext.starts_with('.') && name.ends_with(ext)))
-            {
+            if matcher.matches(name.as_ref()) {
                 return false;
             }
 
-            // Fallback hardcoded list if exclude_common is active and they aren't explicitly in global_excludes
             if exclude_common && entry.file_type().map_or(false, |ft| ft.is_dir()) {
-                if name == "node_modules"
-                    || name == "dist"
-                    || name == "build"
-                    || name == "out"
-                    || name == ".next"
-                    || name == ".nuxt"
-                    || name == ".svelte-kit"
-                    || name == "coverage"
-                    || name == "vendor"
-                    || name == "__pycache__"
-                    || name == ".pytest_cache"
-                    || name == ".venv"
-                    || name == "venv"
-                    || name == "env"
-                    || name == ".tox"
-                    || name == ".idea"
-                {
+                if common_dirs.contains(name.as_ref()) {
                     return false;
                 }
             }
@@ -188,4 +222,29 @@ pub enum ScannerError {
     Cancelled,
     #[error("Root directory not found: {0}")]
     RootNotFound(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exclude_matcher_matches_exact_and_dot_suffix() {
+        let matcher = ExcludeMatcher::from_list(&[
+            "node_modules".into(),
+            ".log".into(),
+            "  ".into(),
+        ]);
+        assert!(matcher.matches("node_modules"));
+        assert!(matcher.matches("debug.log"));
+        assert!(!matcher.matches("src"));
+        assert!(!matcher.matches("logger.ts"));
+    }
+
+    #[test]
+    fn missing_root_returns_root_not_found() {
+        let scanner = Scanner::new("Z:/nonexistent_snapshort_dir_12345");
+        let err = scanner.scan().unwrap_err();
+        assert!(matches!(err, ScannerError::RootNotFound(_)));
+    }
 }

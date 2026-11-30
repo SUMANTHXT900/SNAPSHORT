@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Zap, Globe, FileCode, Code2, FileText } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
+import { Button } from "@/components/ui/button";
 
 // ── Snapshot type options ─────────────────────────────────
 // NOTE: "Changes Snapshot" mode is temporarily removed/disabled in v1 as it is still under active development for v2.
@@ -27,19 +28,19 @@ const outputFormats = [
   {
     value: "markdown",
     label: "Markdown (.md)",
-    icon: <FileCode className="h-4 w-4 text-emerald-400" />,
+    icon: <FileCode className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />,
     description: "Default LLM-optimized format",
   },
   {
     value: "xml",
     label: "XML (.xml)",
-    icon: <Code2 className="h-4 w-4 text-sky-400" />,
+    icon: <Code2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />,
     description: "Structured tags & hierarchy",
   },
   {
     value: "txt",
     label: "Plain Text (.txt)",
-    icon: <FileText className="h-4 w-4 text-amber-400" />,
+    icon: <FileText className="h-4 w-4 text-amber-600 dark:text-amber-400" />,
     description: "Raw unformatted source archive",
   },
 ];
@@ -63,6 +64,7 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
   const config = useWorkspaceStore((s) => s.config);
   const setConfig = useWorkspaceStore((s) => s.setConfig);
   const addGlobalExclude = useWorkspaceStore((s) => s.addGlobalExclude);
+  const removeGlobalExclude = useWorkspaceStore((s) => s.removeGlobalExclude);
   const statistics = useWorkspaceStore((s) => s.statistics);
   const projectPath = useWorkspaceStore((s) => s.projectPath);
   const scannedFiles = useWorkspaceStore((s) => s.scannedFiles);
@@ -71,6 +73,35 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
   const [showSnapshotType, setShowSnapshotType] = useState(false);
   const [isManageGlobalOpen, setIsManageGlobalOpen] = useState(false);
   const [customExtension, setCustomExtension] = useState("");
+
+  const detectedExtensions = useMemo(() => {
+    const exts = new Set<string>();
+    for (const f of scannedFiles) {
+      const dotIdx = f.name.lastIndexOf(".");
+      if (dotIdx > 0 && dotIdx < f.name.length - 1) {
+        exts.add(f.name.slice(dotIdx).toLowerCase());
+      }
+    }
+    return Array.from(exts).sort().slice(0, 15);
+  }, [scannedFiles]);
+
+  const globalExcludeSet = useMemo(() => new Set(config.global_excludes || []), [config.global_excludes]);
+
+  const handleAddCustomExtension = async () => {
+    const cleaned = customExtension.trim();
+    if (!cleaned) return;
+    if (globalExcludeSet.has(cleaned)) {
+      toast.error(`${cleaned} is already in the ignore list.`);
+      return;
+    }
+    try {
+      await addGlobalExclude(cleaned);
+      toast.success(`Added ${cleaned} to global ignores.`);
+      setCustomExtension("");
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
 
   return (
     <aside className="flex w-[300px] shrink-0 flex-col border-r border-hairline bg-canvas">
@@ -84,28 +115,34 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
 
         {/* ── Snapshot Type ───────────────────────────────── */}
         <div className="mb-6">
-          <button
-            className="mb-3 flex w-full items-center justify-between text-left"
-            onClick={() => setShowSnapshotType((v) => !v)}
-          >
-            <span className="text-sm font-medium text-ink flex items-center gap-2">
-              Snapshot Type
-              <InfoTooltip content="Determines how your project files are gathered. Full Snapshot combines all targeted codebase files into a clean, tokenized LLM context file." />
-            </span>
-            <motion.svg
-              className="h-4 w-4 text-faint"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              animate={{ rotate: showSnapshotType ? 90 : 0 }}
-              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+          <div className="mb-3 flex w-full items-center justify-between">
+            <button
+              type="button"
+              aria-expanded={showSnapshotType}
+              className="flex flex-1 items-center justify-between text-left"
+              onClick={() => setShowSnapshotType((v) => !v)}
             >
-              <polyline points="9 18 15 12 9 6" />
-            </motion.svg>
-          </button>
+              <span className="text-sm font-medium text-ink">Snapshot Type</span>
+              <motion.svg
+                className="h-4 w-4 text-faint"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                animate={{ rotate: showSnapshotType ? 90 : 0 }}
+                transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+                aria-hidden="true"
+              >
+                <polyline points="9 18 15 12 9 6" />
+              </motion.svg>
+            </button>
+            <InfoTooltip
+              className="ml-2 shrink-0"
+              content="Determines how your project files are gathered. Full Snapshot combines all targeted codebase files into a clean, tokenized LLM context file."
+            />
+          </div>
           
           <AnimatePresence>
             {showSnapshotType && (
@@ -200,45 +237,31 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
           </div>
           <p className="mb-3 text-xs text-faint">Quickly exclude specific file types across all projects permanently.</p>
           <div className="flex flex-wrap gap-1.5">
-            {Array.from(
-              new Set(
-                scannedFiles
-                  .map((f) => {
-                    const parts = f.name.split(".");
-                    return parts.length > 1 ? `.${parts.pop()?.toLowerCase()}` : "";
-                  })
-                  .filter((ext) => ext.length > 1)
-              )
-            )
-            .sort()
-            .slice(0, 15)
-            .map((ext) => {
-              const isExcluded = config.global_excludes?.includes(ext);
+            {detectedExtensions.map((ext) => {
+              const isExcluded = globalExcludeSet.has(ext);
               return (
                 <button
                   key={ext}
+                  type="button"
+                  aria-pressed={isExcluded}
                   onClick={async () => {
-                    import("@tauri-apps/api/core").then(async ({ invoke }) => {
-                      const settings = await invoke<any>("load_settings_command");
-                      const excludes = settings.global_excludes || [];
-                      let newExcludes;
+                    try {
                       if (isExcluded) {
-                        newExcludes = excludes.filter((e: string) => e !== ext);
+                        await removeGlobalExclude(ext);
                         toast.success(`Removed ${ext} from global ignores.`);
                       } else {
-                        newExcludes = [...excludes, ext];
+                        await addGlobalExclude(ext);
                         toast.success(`Added ${ext} to global ignores.`);
                       }
-                      settings.global_excludes = newExcludes;
-                      await invoke("save_settings_command", { settings });
-                      setConfig({ global_excludes: newExcludes });
-                    });
+                    } catch (e) {
+                      toast.error(String(e));
+                    }
                   }}
                   className={cn(
                     "rounded border px-2 py-1 text-[10px] font-medium transition-colors",
-                    isExcluded 
-                      ? "border-accent bg-accent text-white" 
-                      : "border-hairline bg-canvas hover:border-faint text-muted"
+                    isExcluded
+                      ? "border-accent bg-accent text-accent-foreground"
+                      : "border-hairline bg-surface text-muted hover:border-faint hover:text-ink",
                   )}
                 >
                   {ext}
@@ -246,7 +269,8 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
               );
             })}
           </div>
-          <button 
+          <button
+            type="button"
             className="mt-3 text-[11px] font-medium text-accent hover:underline"
             onClick={() => setIsManageGlobalOpen(true)}
           >
@@ -273,6 +297,8 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
         {/* ── Advanced Options ────────────────────────────── */}
         <div>
           <button
+            type="button"
+            aria-expanded={showAdvanced}
             className="flex w-full items-center justify-between py-2 text-sm text-muted transition-colors hover:text-ink"
             onClick={() => setShowAdvanced((v) => !v)}
           >
@@ -287,6 +313,7 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
               strokeLinejoin="round"
               animate={{ rotate: showAdvanced ? 90 : 0 }}
               transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+              aria-hidden="true"
             >
               <polyline points="9 18 15 12 9 6" />
             </motion.svg>
@@ -308,7 +335,7 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
                     tooltip="Automatically partition oversized codebases into sequentially numbered multi-part files."
                   />
                   {config.enable_splitting && (
-                    <div className="space-y-1 pl-6 pt-1 border-t border-hairline pb-2">
+                    <div className="space-y-1 border-t border-hairline pb-2 pl-6 pt-1">
                       {splitModes.map((mode) => (
                         <label key={mode.value} className="flex cursor-pointer items-center gap-3 rounded px-2 py-1.5 transition-colors hover:bg-accent-muted">
                           <input
@@ -323,12 +350,16 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
                         </label>
                       ))}
                       <div className="mt-2 flex items-center justify-between px-2 pt-1">
-                        <span className="text-[13px] text-muted">Threshold Limit</span>
+                        <label htmlFor="split-threshold-input" className="text-[13px] text-muted">
+                          Threshold Limit
+                        </label>
                         <input
+                          id="split-threshold-input"
                           type="number"
-                          className="w-24 rounded border border-hairline bg-[#111111] px-2 py-1 text-xs text-ink outline-none focus:border-accent"
+                          min={1}
+                          className="w-24 rounded border border-hairline bg-surface px-2 py-1 text-xs text-ink tabular-nums outline-none focus:border-accent"
                           value={config.line_threshold}
-                          onChange={(e) => setConfig({ line_threshold: Math.max(1, parseInt(e.target.value) || 1000) })}
+                          onChange={(e) => setConfig({ line_threshold: Math.max(1, parseInt(e.target.value, 10) || 1000) })}
                         />
                       </div>
                     </div>
@@ -348,37 +379,37 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
                 Summary
               </h3>
               <div className="space-y-2 text-xs text-muted">
-                <div className="flex justify-between items-center">
+                <div className="flex items-center justify-between">
                   <span className="font-medium text-ink">Files selected</span>
-                  <span>
-                    <span className="font-bold text-ink text-sm">{statistics.selected_files.toLocaleString()}</span>
+                  <span className="text-sm font-bold text-ink tabular-nums">
+                    {statistics.selected_files.toLocaleString()}
                   </span>
                 </div>
-                <div className="flex justify-between items-center">
+                <div className="flex items-center justify-between">
                   <span className="font-medium text-ink">Estimated tokens</span>
                   <span>
-                    <span className="font-bold text-ink text-sm">{statistics.estimated_tokens.toLocaleString()}</span>
-                    <span className="ml-1 text-[10px] font-bold text-accent uppercase">tokens</span>
+                    <span className="text-sm font-bold text-ink tabular-nums">{statistics.estimated_tokens.toLocaleString()}</span>
+                    <span className="ml-1 text-[10px] font-bold uppercase text-accent">tokens</span>
                   </span>
                 </div>
-                <div className="flex justify-between items-center">
+                <div className="flex items-center justify-between">
                   <span className="font-medium text-ink">Estimated lines</span>
                   <span>
-                    <span className="font-bold text-ink text-sm">{statistics.estimated_lines.toLocaleString()}</span>
-                    <span className="ml-1 text-[10px] font-bold text-faint uppercase">lines</span>
+                    <span className="text-sm font-bold text-ink tabular-nums">{statistics.estimated_lines.toLocaleString()}</span>
+                    <span className="ml-1 text-[10px] font-bold uppercase text-faint">lines</span>
                   </span>
                 </div>
-                <div className="flex justify-between items-center">
+                <div className="flex items-center justify-between">
                   <span className="font-medium text-ink">Total size</span>
                   <span>
-                    <span className="font-bold text-ink text-sm">{formatBytes(statistics.total_size_bytes).split(" ")[0]}</span>
-                    <span className="ml-1 text-[10px] font-bold text-faint uppercase">{formatBytes(statistics.total_size_bytes).split(" ")[1]}</span>
+                    <span className="text-sm font-bold text-ink tabular-nums">{formatBytes(statistics.total_size_bytes).split(" ")[0]}</span>
+                    <span className="ml-1 text-[10px] font-bold uppercase text-faint">{formatBytes(statistics.total_size_bytes).split(" ")[1]}</span>
                   </span>
                 </div>
-                <div className="flex justify-between items-center">
+                <div className="flex items-center justify-between">
                   <span className="font-medium text-ink">Ignored files</span>
-                  <span>
-                    <span className="font-bold text-ink text-sm">{statistics.ignored_files.toLocaleString()}</span>
+                  <span className="text-sm font-bold text-ink tabular-nums">
+                    {statistics.ignored_files.toLocaleString()}
                   </span>
                 </div>
               </div>
@@ -390,12 +421,13 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
       {/* ── Generate Button ───────────────────────────────── */}
       <div className="border-t border-hairline bg-canvas p-5">
         <button
+          type="button"
           onClick={onGenerate}
           disabled={generating || !projectPath || statistics.selected_files === 0}
-          className="group flex w-full flex-col items-center justify-center gap-1 rounded-lg bg-accent px-4 py-3 font-medium text-accent-foreground shadow-[0_0_15px_rgba(37,99,235,0.3)] transition-all hover:bg-accent-hover active:scale-[0.97] disabled:opacity-50"
+          className="group flex w-full flex-col items-center justify-center gap-1 rounded-lg bg-accent px-4 py-3 font-medium text-accent-foreground shadow-sm transition-all hover:bg-accent-hover active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span className="flex items-center gap-2">
-            <Zap className="h-4 w-4" fill="currentColor" strokeWidth={1.5} />
+            <Zap className="h-4 w-4" fill="currentColor" strokeWidth={1.5} aria-hidden="true" />
             {generating ? "Generating…" : "Generate Snapshot"}
           </span>
           <span className="text-[10px] opacity-80">
@@ -415,72 +447,49 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
           <DialogHeader>
             <DialogTitle>Manage Global Ignores</DialogTitle>
             <DialogDescription>
-              Add custom file extensions to permanently ignore across all Snapshort projects.
+              Add custom file extensions or folder names to permanently ignore across all Snapshort projects.
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
-            <div className="flex gap-2 mb-4">
+            <div className="mb-4 flex gap-2">
               <input
                 type="text"
-                placeholder="e.g. .log, .tmp"
+                aria-label="Custom ignore pattern"
+                placeholder="e.g. .log, .tmp, dist"
                 value={customExtension}
                 onChange={(e) => setCustomExtension(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key === "Enter" && customExtension.trim()) {
-                    const cleaned = customExtension.trim();
-                    const excludes = config.global_excludes || [];
-                    if (!excludes.includes(cleaned)) {
-                      await addGlobalExclude(cleaned);
-                      toast.success(`Added ${cleaned} to global ignores.`);
-                      setCustomExtension("");
-                    } else {
-                      toast.error(`${cleaned} is already in the ignore list.`);
-                    }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddCustomExtension();
                   }
                 }}
-                className="flex-1 rounded-md border border-hairline bg-canvas px-3 py-2 text-sm outline-none focus:border-accent"
+                className="flex-1 rounded-md border border-hairline bg-field px-3 py-2 text-sm text-ink placeholder:text-faint outline-none focus:border-accent"
               />
-              <button
-                onClick={async () => {
-                  if (customExtension.trim()) {
-                    const cleaned = customExtension.trim();
-                    const excludes = config.global_excludes || [];
-                    if (!excludes.includes(cleaned)) {
-                      await addGlobalExclude(cleaned);
-                      toast.success(`Added ${cleaned} to global ignores.`);
-                      setCustomExtension("");
-                    } else {
-                      toast.error(`${cleaned} is already in the ignore list.`);
-                    }
-                  }
-                }}
-                className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
-              >
+              <Button type="button" onClick={handleAddCustomExtension} disabled={!customExtension.trim()}>
                 Add
-              </button>
+              </Button>
             </div>
-            
-            <div className="max-h-[200px] overflow-y-auto rounded-md border border-hairline custom-scrollbar">
+
+            <div className="max-h-[200px] overflow-y-auto rounded-md border border-hairline bg-canvas custom-scrollbar">
               {config.global_excludes?.length === 0 ? (
                 <div className="p-4 text-center text-sm text-faint">No global ignores yet.</div>
               ) : (
                 <div className="divide-y divide-hairline">
                   {config.global_excludes?.map((ext) => (
                     <div key={ext} className="flex items-center justify-between p-3 text-sm">
-                      <span>{ext}</span>
+                      <span className="font-mono text-xs text-ink">{ext}</span>
                       <button
+                        type="button"
                         onClick={async () => {
-                          import("@tauri-apps/api/core").then(async ({ invoke }) => {
-                            const settings = await invoke<any>("load_settings_command");
-                            const excludes = settings.global_excludes || [];
-                            const newExcludes = excludes.filter((e: string) => e !== ext);
-                            settings.global_excludes = newExcludes;
-                            await invoke("save_settings_command", { settings });
-                            setConfig({ global_excludes: newExcludes });
+                          try {
+                            await removeGlobalExclude(ext);
                             toast.success(`Removed ${ext} from global ignores.`);
-                          });
+                          } catch (e) {
+                            toast.error(String(e));
+                          }
                         }}
-                        className="text-faint hover:text-danger"
+                        className="text-xs text-faint transition-colors hover:text-danger"
                       >
                         Remove
                       </button>
@@ -492,9 +501,9 @@ export function SnapshotSidebar({ onGenerate, generating }: SnapshotSidebarProps
           </div>
           <DialogFooter>
             <DialogClose asChild>
-              <button className="rounded-md border border-hairline px-4 py-2 text-sm font-medium hover:bg-elevated">
+              <Button type="button" variant="outline">
                 Done
-              </button>
+              </Button>
             </DialogClose>
           </DialogFooter>
         </DialogContent>
@@ -517,8 +526,8 @@ function ToggleOption({
   tooltip?: string;
 }) {
   return (
-    <div className="flex items-center justify-between w-full">
-      <label className="flex cursor-pointer items-center gap-3 flex-1">
+    <div className="flex w-full items-center justify-between">
+      <label className="flex flex-1 cursor-pointer items-center gap-3">
         <input
           type="checkbox"
           checked={checked}
@@ -530,14 +539,4 @@ function ToggleOption({
       {tooltip && <InfoTooltip content={tooltip} iconSize="h-3.5 w-3.5" className="ml-2 shrink-0" />}
     </div>
   );
-}
-
-// ── Helpers ─────────────────────────────────────────────────
-
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB"];
-  let size = bytes;
-  let u = 0;
-  while (size >= 1024 && u < units.length - 1) { size /= 1024; u++; }
-  return `${size.toFixed(1)} ${units[u]}`;
 }

@@ -47,8 +47,9 @@ export function RecentSnapshots({ onSelect, showAll = false }: RecentSnapshotsPr
               >
                 {/* Clickable left section */}
                 <button
+                  type="button"
                   className={cn(
-                    "flex flex-1 items-center gap-4 text-left min-w-0",
+                    "flex flex-1 items-center gap-4 text-left min-w-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
                     isClickable ? "cursor-pointer" : "cursor-not-allowed",
                   )}
                   onClick={() => isClickable && onSelect(project.project_path)}
@@ -63,11 +64,13 @@ export function RecentSnapshots({ onSelect, showAll = false }: RecentSnapshotsPr
                     <Archive
                       className="h-5 w-5 shrink-0 text-muted group-hover:text-accent transition-colors"
                       strokeWidth={2}
+                      aria-hidden="true"
                     />
                   ) : (
                     <Folder
                       className="h-5 w-5 shrink-0 text-muted group-hover:text-ink transition-colors"
                       strokeWidth={2}
+                      aria-hidden="true"
                     />
                   )}
                   <div className="min-w-0 flex-1">
@@ -76,7 +79,7 @@ export function RecentSnapshots({ onSelect, showAll = false }: RecentSnapshotsPr
                         {project.project_name}
                       </p>
                       {project.has_snapshot && (
-                        <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 font-label text-[10px] font-semibold text-accent">
+                        <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-label text-[10px] font-semibold text-accent">
                           {project.package_count > 0
                             ? `${project.package_count} pkg${project.package_count !== 1 ? "s" : ""}`
                             : "Snapshot"}
@@ -93,7 +96,7 @@ export function RecentSnapshots({ onSelect, showAll = false }: RecentSnapshotsPr
                         {project.project_path}
                       </p>
                     ) : (
-                      <p className="mt-0.5 font-label text-[10px] text-red-400/70 italic">
+                      <p className="mt-0.5 font-label text-[10px] text-danger/80 italic">
                         Path unavailable — click trash to remove
                       </p>
                     )}
@@ -108,26 +111,29 @@ export function RecentSnapshots({ onSelect, showAll = false }: RecentSnapshotsPr
                         "group-hover:translate-x-0 group-hover:opacity-100",
                       )}
                       strokeWidth={2}
+                      aria-hidden="true"
                     />
                   )}
                 </button>
 
                 {/* Per-row delete button */}
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     removeProject(project.project_path);
                   }}
+                  aria-label={`Remove ${project.project_name} from history`}
                   title="Remove from history"
                   className={cn(
                     "ml-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-md",
-                    "text-muted/40 opacity-0 transition-all duration-150",
-                    "hover:bg-red-500/10 hover:text-red-400",
+                    "text-faint opacity-0 transition-all duration-150",
+                    "hover:bg-danger/10 hover:text-danger",
                     "group-hover:opacity-100",
-                    "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/50",
+                    "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/50",
                   )}
                 >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 </button>
               </div>
             );

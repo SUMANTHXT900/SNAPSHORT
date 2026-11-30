@@ -1,6 +1,6 @@
 use crate::engine::models::scp_document::ScpDocument;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 pub fn render_txt(doc: &ScpDocument, part_index: usize, writer: &mut dyn Write) -> io::Result<()> {
@@ -29,6 +29,7 @@ pub fn render_txt(doc: &ScpDocument, part_index: usize, writer: &mut dyn Write) 
     write!(writer, "PROJECT TREE\n\n{}\n\n---\n\nFILES\n\n", doc.tree)?;
 
     let root_dir = Path::new(&doc.metadata.root_directory);
+    let mut stream_buf = vec![0u8; 64 * 1024];
 
     for b in &part.files {
         write!(
@@ -39,12 +40,17 @@ pub fn render_txt(doc: &ScpDocument, part_index: usize, writer: &mut dyn Write) 
 
         let file_path = root_dir.join(&b.path);
         if let Ok(mut file) = File::open(&file_path) {
-            io::copy(&mut file, writer)?;
+            while let Ok(n) = file.read(&mut stream_buf) {
+                if n == 0 {
+                    break;
+                }
+                writer.write_all(&stream_buf[..n])?;
+            }
         } else {
-            write!(writer, "/* Error: Could not read file contents */")?;
+            writer.write_all(b"/* Error: Could not read file contents */")?;
         }
 
-        write!(writer, "\n\n")?;
+        writer.write_all(b"\n\n")?;
     }
 
     write!(

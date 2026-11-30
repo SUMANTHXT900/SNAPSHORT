@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
 import { HelpCircle, Info } from "lucide-react";
@@ -13,7 +13,8 @@ interface TooltipProps {
 
 export function Tooltip({ content, children, placement = "top", className }: TooltipProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const triggerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const tooltipId = useId();
   const [coords, setCoords] = useState<{ top: number; left: number; position: string }>({
     top: 0,
     left: 0,
@@ -53,12 +54,12 @@ export function Tooltip({ content, children, placement = "top", className }: Too
     setCoords({ top, left, position: actualPosition });
   };
 
-  const handleMouseEnter = () => {
+  const handleOpen = () => {
     updateCoords();
     setIsOpen(true);
   };
 
-  const handleMouseLeave = () => {
+  const handleClose = () => {
     setIsOpen(false);
   };
 
@@ -96,21 +97,28 @@ export function Tooltip({ content, children, placement = "top", className }: Too
 
   return (
     <>
-      <span
+      <button
         ref={triggerRef}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
+        type="button"
+        aria-label="More information"
+        aria-describedby={isOpen ? tooltipId : undefined}
+        onMouseEnter={handleOpen}
+        onMouseLeave={handleClose}
+        onFocus={handleOpen}
+        onBlur={handleClose}
         onClick={toggleOpen}
-        className="inline-flex items-center cursor-pointer select-none"
+        className="inline-flex items-center rounded-full cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
       >
         {children}
-      </span>
+      </button>
 
       {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
             {isOpen && (
               <motion.div
+                id={tooltipId}
+                role="tooltip"
                 initial={{ opacity: 0, scale: 0.95, y: coords.position === "top" ? 4 : -4 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: coords.position === "top" ? 4 : -4 }}
@@ -121,8 +129,8 @@ export function Tooltip({ content, children, placement = "top", className }: Too
                   transform: `translate(-50%, ${coords.position === "top" ? "-100%" : "0%"})`,
                 }}
                 className={cn(
-                  "fixed z-[9999] w-[250px] rounded-xl bg-black p-3.5 text-xs font-normal leading-relaxed text-ink shadow-[0_12px_40px_rgba(0,0,0,1),0_0_20px_rgba(37,99,235,0.22)] pointer-events-auto",
-                  className
+                  "pointer-events-auto fixed z-tooltip w-[250px] rounded-xl border border-hairline bg-elevated p-3.5 text-xs font-normal leading-relaxed text-ink shadow-lg",
+                  className,
                 )}
                 onMouseEnter={() => setIsOpen(true)}
                 onMouseLeave={() => setIsOpen(false)}
@@ -130,14 +138,16 @@ export function Tooltip({ content, children, placement = "top", className }: Too
                 {content}
                 <div
                   className={cn(
-                    "absolute left-1/2 -translate-x-1/2 h-2 w-2 rotate-45 bg-black",
-                    coords.position === "top" ? "-bottom-1" : "-top-1"
+                    "absolute left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-hairline bg-elevated",
+                    coords.position === "top"
+                      ? "-bottom-1 border-b border-r"
+                      : "-top-1 border-l border-t",
                   )}
                 />
               </motion.div>
             )}
           </AnimatePresence>,
-          document.body
+          document.body,
         )}
     </>
   );
@@ -154,8 +164,8 @@ export function InfoTooltip({ content, icon = "help", className, iconSize = "h-4
   const IconComponent = icon === "info" ? Info : HelpCircle;
   return (
     <Tooltip content={content} className={className}>
-      <span className="inline-flex items-center justify-center rounded-full p-0.5 text-faint transition-all duration-150 hover:text-accent hover:bg-accent/10 hover:shadow-[0_0_12px_rgba(37,99,235,0.3)]">
-        <IconComponent className={iconSize} strokeWidth={1.75} />
+      <span className="inline-flex items-center justify-center rounded-full p-0.5 text-faint transition-colors duration-150 hover:bg-accent-soft hover:text-accent">
+        <IconComponent className={iconSize} strokeWidth={1.75} aria-hidden="true" />
       </span>
     </Tooltip>
   );

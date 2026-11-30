@@ -23,8 +23,6 @@ export function Workspace({ projectPath, onBack }: WorkspaceProps) {
   const scanError = useWorkspaceStore((s) => s.scanError);
   const root = useWorkspaceStore((s) => s.root);
   const generating = useWorkspaceStore((s) => s.generating);
-  const progress = useWorkspaceStore((s) => s.progress);
-  const stage = useWorkspaceStore((s) => s.stage);
 
   const [showGenerateModal, setShowGenerateModal] = useState(false);
 
@@ -58,26 +56,13 @@ export function Workspace({ projectPath, onBack }: WorkspaceProps) {
       {!scanError && (
         <main className="flex flex-1 overflow-hidden">
           <SnapshotSidebar onGenerate={handleGenerateClick} generating={generating} />
-          <section className="flex flex-1 flex-col bg-canvas">
+          <section className="flex min-w-0 flex-1 flex-col bg-canvas">
             <ExplorerToolbar />
             {scanning ? (
               <SkeletonTree />
             ) : (
               <>
                 <FileTree rootName={projectName} />
-                {generating && stage && (
-                  <div className="flex items-center gap-3 border-b border-hairline px-6 py-2 text-xs text-muted">
-                    <span className="font-medium text-ink">{stage}</span>
-                    <span className="text-faint">•</span>
-                    <span>{progress.toFixed(0)}%</span>
-                    <div className="h-1.5 w-24 overflow-hidden rounded-full bg-hairline">
-                      <div
-                        className="h-full rounded-full bg-accent transition-all duration-300"
-                        style={{ width: `${Math.min(progress, 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
                 <StatusBar />
               </>
             )}
@@ -86,10 +71,10 @@ export function Workspace({ projectPath, onBack }: WorkspaceProps) {
       )}
 
       {scanError && (
-        <div className="flex flex-col items-center justify-center gap-2 py-16 text-sm">
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-sm">
           {scanError.includes("unavailable in the browser") ? (
-            <div className="max-w-md rounded-2xl border border-yellow-400/30 bg-yellow-400/5 px-6 py-5 text-center">
-              <p className="text-sm font-medium text-yellow-400">Snapshort is running outside the Tauri desktop shell.</p>
+            <div className="max-w-md rounded-2xl border border-warning/30 bg-warning/5 px-6 py-5 text-center">
+              <p className="text-sm font-medium text-warning">Snapshort is running outside the Tauri desktop shell.</p>
               <p className="mt-2 text-xs text-muted">
                 Tauri dev spawns both a Vite server (this browser tab) and a native desktop window.
                 The native desktop window is a separate app — it has full filesystem access and folder pickers.

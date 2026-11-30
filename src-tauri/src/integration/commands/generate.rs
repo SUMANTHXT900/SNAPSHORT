@@ -7,6 +7,8 @@ use crate::engine::pipeline::scp::ScpBuilder;
 use crate::engine::pipeline::writer::create_package_file;
 use crate::integration::commands::snapshot::{SnapshotRequest, SnapshotResult};
 use crate::integration::events::emitter::EventEmitter;
+use std::collections::HashSet;
+use std::io::Write;
 use tracing::info;
 
 fn progress(emitter: &EventEmitter, stage: Stage, pct: f32) {
@@ -63,18 +65,44 @@ pub fn generate_snapshot(
     );
     progress(&emitter, Stage::Scanning, 20.0);
 
-    // Stage 2 — Analyzer
+    // Stage 2 — Analyzer (skip reading contents for ignored/excluded files during generation)
     progress(&emitter, Stage::Analyzing, 25.0);
     info!("[Stage 2/5] Analyzing files (parallel via Rayon)…");
+    let force_included_set: HashSet<String> = req.force_included_paths.iter().cloned().collect();
+    let excluded_set: HashSet<String> = req.excluded_paths.iter().cloned().collect();
+
     let analyzer = Analyzer::with_config(
         raw,
         AnalyzerConfig {
             include_binary: req.include_binary,
             global_excludes: req.global_excludes.clone(),
+            compute_hashes: false,
+            skip_excluded_reads: true,
+            force_included_paths: force_included_set,
+            excluded_paths: excluded_set,
             cancel: None,
         },
     );
     let mut analyzed = analyzer.analyze();
+
+    // Ensure statistics match exactly what ScpBuilder includes (non-binary included files)
+    let mut selected_files = 0usize;
+    let mut estimated_tokens = 0u64;
+    let mut estimated_lines = 0usize;
+    let mut total_size_bytes = 0u64;
+    for f in &analyzed.files {
+        if f.included && !f.is_binary {
+            selected_files += 1;
+            estimated_tokens += f.estimated_tokens;
+            estimated_lines += f.line_count;
+            total_size_bytes += f.size_bytes;
+        }
+    }
+    analyzed.statistics.selected_files = selected_files;
+    analyzed.statistics.estimated_tokens = estimated_tokens;
+    analyzed.statistics.estimated_lines = estimated_lines;
+    analyzed.statistics.total_size_bytes = total_size_bytes;
+
     info!(
         "[Stage 2/5] Analyzed. selected={}, ignored={}, binary={}, tokens={}",
         analyzed.statistics.selected_files,
@@ -90,49 +118,6 @@ pub fn generate_snapshot(
         files_included: analyzed.statistics.selected_files,
         files_ignored: analyzed.statistics.ignored_files,
     });
-
-    // Apply user file selection overrides
-    if !req.force_included_paths.is_empty() || !req.excluded_paths.is_empty() {
-        let count_before = analyzed.statistics.selected_files;
-
-        for file in analyzed.files.iter_mut() {
-            if req.force_included_paths.contains(&file.path) {
-                file.included = true;
-                file.ignored = false;
-            }
-        }
-
-        for file in analyzed.files.iter_mut() {
-            if req.excluded_paths.contains(&file.path) {
-                file.included = false;
-            }
-        }
-
-        analyzed.statistics.selected_files = analyzed.files.iter().filter(|f| f.included).count();
-        analyzed.statistics.estimated_tokens = analyzed
-            .files
-            .iter()
-            .filter(|f| f.included)
-            .map(|f| f.estimated_tokens)
-            .sum();
-        analyzed.statistics.estimated_lines = analyzed
-            .files
-            .iter()
-            .filter(|f| f.included)
-            .map(|f| f.line_count)
-            .sum();
-        analyzed.statistics.total_size_bytes = analyzed
-            .files
-            .iter()
-            .filter(|f| f.included)
-            .map(|f| f.size_bytes)
-            .sum();
-
-        info!(
-            "[Stage 2/5] User overrides applied. selected: {} -> {}",
-            count_before, analyzed.statistics.selected_files
-        );
-    }
     progress(&emitter, Stage::Analyzing, 45.0);
 
     // Determine split thresholds based on split_mode
@@ -214,8 +199,9 @@ pub fn generate_snapshot(
         let (path, mut file) = create_package_file(&out_dir, &base_name, ext, i, total_packages)
             .map_err(|e| e.to_string())?;
 
-        // Render into file stream
+        // Render into buffered file stream and flush explicitly
         render(&doc, i, &req.output_format, &mut file).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
 
         written.push(path);
 

@@ -1,7 +1,7 @@
 use crate::engine::models::analyzed_project::{AnalyzedFile, AnalyzedProject, ProjectStatistics};
 use crate::engine::models::raw_project::RawProject;
 use rayon::prelude::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use tracing::{debug, info};
 
@@ -13,8 +13,16 @@ pub struct AnalyzerConfig {
     /// If false (default), binary files are marked as not-included so they
     /// appear correctly in the stats and UI without counting toward the output.
     pub include_binary: bool,
-    /// Persistent global ignores that act exactly like structural noise
+    /// Persistent global ignores that act exactly like structural noise.
     pub global_excludes: Vec<String>,
+    /// When true, computes BLAKE3 hashes for every text file (unused in v1 Full snapshots).
+    pub compute_hashes: bool,
+    /// When true, skips reading file contents for files that are ignored/excluded unless force-included.
+    pub skip_excluded_reads: bool,
+    /// Paths explicitly force-included by user override.
+    pub force_included_paths: HashSet<String>,
+    /// Paths explicitly excluded by user override.
+    pub excluded_paths: HashSet<String>,
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -42,6 +50,21 @@ impl Analyzer {
         );
 
         let include_binary = self.config.include_binary;
+        let compute_hashes = self.config.compute_hashes;
+        let skip_excluded_reads = self.config.skip_excluded_reads;
+        let global_exclude_set: HashSet<&str> = self
+            .config
+            .global_excludes
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let global_exclude_suffixes: Vec<&str> = self
+            .config
+            .global_excludes
+            .iter()
+            .filter(|g| g.starts_with('.'))
+            .map(String::as_str)
+            .collect();
 
         let files: Vec<AnalyzedFile> = self
             .project
@@ -73,19 +96,25 @@ impl Analyzer {
                 let mut is_noise = super::analysis::binary::is_structural_noise(&e.name);
                 let mut is_bin = super::analysis::binary::is_known_binary_extension(&e.name);
 
-                let ext = Path::new(&e.name)
-                    .extension()
-                    .and_then(|x| x.to_str())
-                    .unwrap_or("");
-                let ext_with_dot = format!(".{}", ext);
-                if self
-                    .config
-                    .global_excludes
-                    .iter()
-                    .any(|g| g == &e.name || g == &ext_with_dot || g == ext)
-                {
-                    is_noise = true;
+                if !is_noise && !global_exclude_set.is_empty() {
+                    if global_exclude_set.contains(e.name.as_str())
+                        || global_exclude_suffixes
+                            .iter()
+                            .any(|suf| e.name.ends_with(suf))
+                    {
+                        is_noise = true;
+                    } else if let Some(ext) = Path::new(&e.name).extension().and_then(|x| x.to_str())
+                    {
+                        if global_exclude_set.contains(ext) {
+                            is_noise = true;
+                        }
+                    }
                 }
+
+                let is_forced = self.config.force_included_paths.contains(&e.path);
+                let is_user_excluded = self.config.excluded_paths.contains(&e.path);
+                let ignored = (e.ignored || is_noise) && !is_forced;
+                let included = !is_user_excluded && !ignored && (!is_bin || include_binary);
 
                 let mut line_count = 0;
                 let mut char_count = 0;
@@ -94,19 +123,25 @@ impl Analyzer {
                 let mut hash = None;
                 let mut size_bytes = e.size_bytes;
 
-                // Fix: if scanner provided 0, we can try to re-read it from metadata.
-                // But scanner's size_bytes is generally correct.
                 if size_bytes == 0 {
                     if let Ok(m) = std::fs::metadata(&full) {
                         size_bytes = m.len();
                     }
                 }
 
-                if !is_bin && size_bytes > 0 {
+                // During snapshot generation, skip reading/analyzing contents of files that won't be packaged.
+                let should_read_contents =
+                    !is_bin && size_bytes > 0 && (!skip_excluded_reads || included);
+
+                if should_read_contents {
                     if let Ok(mut file) = std::fs::File::open(&full) {
                         use std::io::Read;
                         let mut buffer = [0u8; 64 * 1024];
-                        let mut hasher = blake3::Hasher::new();
+                        let mut hasher = if compute_hashes {
+                            Some(blake3::Hasher::new())
+                        } else {
+                            None
+                        };
                         let mut first_chunk = true;
                         let mut last_byte = 0u8;
 
@@ -134,18 +169,21 @@ impl Analyzer {
                                 }
                             }
 
+                            let chunk = &buffer[..n];
                             if first_chunk {
                                 first_chunk = false;
-                                if super::analysis::binary::is_binary(&buffer[..n]) {
+                                if super::analysis::binary::is_binary(chunk) {
                                     is_bin = true;
                                     break;
                                 }
-                                encoding = super::analysis::encoding::detect_encoding(&buffer[..n]);
+                                encoding = super::analysis::encoding::detect_encoding(chunk);
                             }
 
-                            hasher.update(&buffer[..n]);
+                            if let Some(ref mut h) = hasher {
+                                h.update(chunk);
+                            }
 
-                            for &b in &buffer[..n] {
+                            for &b in chunk {
                                 if b == b'\n' {
                                     line_count += 1;
                                 }
@@ -157,7 +195,7 @@ impl Analyzer {
                         }
 
                         if !is_bin {
-                            hash = Some(hasher.finalize().to_hex().to_string());
+                            hash = hasher.map(|h| h.finalize().to_hex().to_string());
                             est = (char_count as f64 / 4.0).ceil() as u64;
                             if char_count > 0 && last_byte != b'\n' {
                                 line_count += 1;
@@ -166,39 +204,27 @@ impl Analyzer {
                     }
                 }
 
+                let language = detect_language(&e.name);
                 debug!(
                     "[Analyzer] {}: lang={}, lines={}, tokens={}, binary={}",
-                    e.name,
-                    detect_language(&e.name),
-                    line_count,
-                    est,
-                    is_bin
+                    e.name, language, line_count, est, is_bin
                 );
 
-                // A file is included if:
-                // - It is not gitignored/excluded from the scan
-                // - It is not structural noise (unless user overrides later)
-                // - AND (it is not binary, OR include_binary is explicitly enabled)
-                let included = if e.ignored || is_noise {
-                    false
-                } else if is_bin && !include_binary {
-                    false
-                } else {
-                    true
-                };
+                // Re-evaluate inclusion in case content inspection revealed binary data
+                let final_included = !is_user_excluded && !ignored && (!is_bin || include_binary);
 
                 AnalyzedFile {
                     path: e.path.clone(),
                     name: e.name.clone(),
-                    language: detect_language(&e.name),
+                    language,
                     size_bytes,
                     line_count,
                     char_count,
                     estimated_tokens: est,
                     is_binary: is_bin,
                     encoding,
-                    ignored: e.ignored || is_noise, // We treat noise as 'ignored' structurally so it is filtered out by default but visible
-                    included,
+                    ignored,
+                    included: final_included,
                     hash,
                 }
             })

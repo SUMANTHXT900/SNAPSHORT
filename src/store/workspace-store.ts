@@ -1,7 +1,16 @@
 import { create } from "zustand";
 import { snapshotService } from "@/services/snapshot";
 import { settingsService } from "@/services/settings";
-import type { AnalyzedFileOutput, ProjectStatistics, SnapshotResult, SnapshotSummary, ProgressEvent, WarningEvent } from "@/types/snapshot";
+import { invokeTauri } from "@/lib/tauri";
+import type {
+  AnalyzedFileOutput,
+  AppSettings,
+  ProjectStatistics,
+  SnapshotResult,
+  SnapshotSummary,
+  ProgressEvent,
+  WarningEvent,
+} from "@/types/snapshot";
 import type { SnapshotConfig } from "@/types/config";
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -147,6 +156,7 @@ interface WorkspaceState {
   recentExportDirs: string[];
 
   // Actions
+  hydrateFromSettings: (settings: AppSettings) => void;
   loadProject: (path: string) => Promise<void>;
   toggleFile: (path: string) => void;
   toggleFolder: (prefixPath: string) => void;
@@ -164,32 +174,48 @@ interface WorkspaceState {
   addRecentSnapshot: (s: SnapshotSummary) => Promise<void>;
   removeProject: (projectPath: string) => Promise<void>;
   clearProjects: () => Promise<void>;
+  setGlobalExcludes: (excludes: string[]) => Promise<void>;
   addGlobalExclude: (ext: string) => Promise<void>;
+  removeGlobalExclude: (ext: string) => Promise<void>;
 }
 
 // ── File tree helpers ────────────────────────────────────────
 
+function normalizeSlashes(p: string): string {
+  return p.includes("\\") ? p.replace(/\\/g, "/") : p;
+}
+
 export function getFilesUnderPrefix<T extends AnalyzedFileOutput>(files: T[], prefix: string): T[] {
   if (!prefix) return files;
-  const n = prefix.replace(/\\/g, "/");
-  return files.filter((f) => f.path.replace(/\\/g, "/").startsWith(n + "/"));
+  const n = normalizeSlashes(prefix) + "/";
+  return files.filter((f) => normalizeSlashes(f.path).startsWith(n));
 }
 
 export function buildFileTree(files: WorkspaceFile[]): TreeNode {
   const root: TreeNode = { name: "", path: "", children: [], files: [], state: "unselected" };
+  const childMaps = new WeakMap<TreeNode, Map<string, TreeNode>>();
+  childMaps.set(root, new Map());
 
   for (const f of files) {
-    const parts = f.path.replace(/\\/g, "/").split("/");
+    const normalized = normalizeSlashes(f.path);
+    const parts = normalized.split("/");
     let node = root;
     let currentPath = "";
     for (let i = 0; i < parts.length; i++) {
-      currentPath = currentPath ? `${currentPath}/${parts[i]}` : parts[i];
+      const part = parts[i];
       if (i === parts.length - 1) {
         node.files.push(f);
       } else {
-        let child = node.children.find((c) => c.name === parts[i]);
+        currentPath = currentPath ? `${currentPath}/${part}` : part;
+        let map = childMaps.get(node);
+        if (!map) {
+          map = new Map();
+          childMaps.set(node, map);
+        }
+        let child = map.get(part);
         if (!child) {
-          child = { name: parts[i], path: currentPath, children: [], files: [], state: "unselected" };
+          child = { name: part, path: currentPath, children: [], files: [], state: "unselected" };
+          map.set(part, child);
           node.children.push(child);
         }
         node = child;
@@ -206,7 +232,10 @@ function computeNodeBottomUp(node: TreeNode): { total: number; included: number 
   node.files.sort((a, b) => a.name.localeCompare(b.name));
 
   let total = node.files.length;
-  let included = node.files.filter((f) => f.effectiveIncluded).length;
+  let included = 0;
+  for (const f of node.files) {
+    if (f.effectiveIncluded) included++;
+  }
 
   for (const child of node.children) {
     const c = computeNodeBottomUp(child);
@@ -228,6 +257,44 @@ const zeroStats: ProjectStatistics = {
 // ── Store implementation ─────────────────────────────────────
 
 let rescanTimeout: number | undefined;
+let activeScanSeq = 0;
+
+function scheduleWorkspaceRescan(get: () => WorkspaceState, set: (partial: Partial<WorkspaceState>) => void) {
+  if (rescanTimeout) clearTimeout(rescanTimeout);
+
+  rescanTimeout = window.setTimeout(async () => {
+    const state = get();
+    if (!state.projectPath) return;
+
+    const seq = ++activeScanSeq;
+    if (state.scanning) {
+      try {
+        await invokeTauri("cancel_scan");
+      } catch (e) {
+        console.error("Failed to cancel scan:", e);
+      }
+    }
+
+    set({ scanning: true });
+    const saved = { ...get().selectionOverrides };
+
+    try {
+      const result = await snapshotService.scan(state.projectPath, get().config);
+      if (seq !== activeScanSeq) return;
+      set({
+        scannedFiles: result.files,
+        root: result.root,
+        selectionOverrides: saved,
+        scanning: false,
+        ...recompute(result.files, saved),
+      });
+    } catch (e) {
+      if (seq !== activeScanSeq) return;
+      console.error("Background rescan failed:", e);
+      set({ scanning: false });
+    }
+  }, 250);
+}
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   projectPath: null,
@@ -286,23 +353,55 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ projects });
   },
 
+  // ── Settings hydration ────────────────────────────────────
+
+  hydrateFromSettings: (settings) => {
+    const globalExcludes =
+      settings.global_excludes && settings.global_excludes.length > 0
+        ? settings.global_excludes
+        : DEFAULT_GLOBAL_EXCLUDES;
+
+    set((s) => ({
+      projects: settings.projects || [],
+      generatedOutputDir: settings.last_output_dir || null,
+      recentExportDirs: settings.recent_export_dirs || [],
+      config: {
+        ...s.config,
+        global_excludes: globalExcludes,
+      },
+    }));
+  },
+
   // ── Workspace scanning ────────────────────────────────────
 
   loadProject: async (path) => {
-    set({ projectPath: path, scanning: true, scanError: null, selectionOverrides: {}, result: null, showSuccess: false, outputPaths: [] });
+    const seq = ++activeScanSeq;
+    set({
+      projectPath: path,
+      scanning: true,
+      scanError: null,
+      selectionOverrides: {},
+      result: null,
+      showSuccess: false,
+      outputPaths: [],
+    });
     try {
       const result = await snapshotService.scan(path, get().config);
+      if (seq !== activeScanSeq) return;
       set({ scannedFiles: result.files, root: result.root, scanning: false, ...recompute(result.files, {}) });
     } catch (e) {
+      if (seq !== activeScanSeq) return;
       set({ scanError: e instanceof Error ? e.message : String(e), scanning: false });
     }
   },
 
   toggleFile: (path) => {
     const { scannedFiles, effectiveFiles, selectionOverrides } = get();
-    const file = scannedFiles.find((f) => f.path === path);
-    const eff = effectiveFiles.find((f) => f.path === path);
-    if (!file || !eff) return;
+    const idx = scannedFiles.findIndex((f) => f.path === path);
+    if (idx === -1) return;
+    const file = scannedFiles[idx];
+    const eff = effectiveFiles[idx];
+    if (!eff) return;
 
     const newOverrides = { ...selectionOverrides };
     if (eff.effectiveIncluded) {
@@ -317,18 +416,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleFolder: (prefixPath) => {
     const { scannedFiles, effectiveFiles, selectionOverrides } = get();
-    const children = getFilesUnderPrefix(scannedFiles, prefixPath);
-    if (children.length === 0) return;
+    const np = normalizeSlashes(prefixPath);
+    const prefixWithSlash = np ? `${np}/` : "";
 
-    const np = prefixPath.replace(/\\/g, "/");
-    const childEff = np === ""
-      ? effectiveFiles
-      : effectiveFiles.filter((f) => f.path.replace(/\\/g, "/").startsWith(np + "/"));
+    const matchingIndices: number[] = [];
+    let allSelected = true;
 
-    const allSelected = childEff.length > 0 && childEff.every((f) => f.effectiveIncluded);
+    for (let i = 0; i < scannedFiles.length; i++) {
+      const p = normalizeSlashes(scannedFiles[i].path);
+      if (!prefixWithSlash || p.startsWith(prefixWithSlash)) {
+        matchingIndices.push(i);
+        if (!effectiveFiles[i]?.effectiveIncluded) {
+          allSelected = false;
+        }
+      }
+    }
+
+    if (matchingIndices.length === 0) return;
+
     const newOverrides = { ...selectionOverrides };
-
-    for (const child of children) {
+    for (const idx of matchingIndices) {
+      const child = scannedFiles[idx];
       if (allSelected) {
         if (child.included) newOverrides[child.path] = "excluded";
         else if (newOverrides[child.path] === "included") delete newOverrides[child.path];
@@ -369,59 +477,53 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       partial.respect_gitignore !== undefined ||
       partial.exclude_node_modules !== undefined ||
       partial.include_hidden !== undefined ||
-      partial.include_binary !== undefined;
+      partial.include_binary !== undefined ||
+      partial.global_excludes !== undefined;
 
     if (!needsRescan) return;
-    if (rescanTimeout) clearTimeout(rescanTimeout);
+    scheduleWorkspaceRescan(get, set);
+  },
 
-    rescanTimeout = window.setTimeout(async () => {
-      const state = get();
-      if (!state.projectPath) return;
+  setGlobalExcludes: async (excludes) => {
+    const deduped = Array.from(new Set(excludes.map((e) => e.trim()).filter(Boolean)));
+    set((s) => ({ config: { ...s.config, global_excludes: deduped } }));
 
-      if (state.scanning) {
-        try {
-          const { invokeTauri } = await import("../lib/tauri");
-          await invokeTauri("cancel_scan");
-        } catch (e) { console.error("Failed to cancel scan:", e); }
-        await new Promise((r) => setTimeout(r, 100));
-      }
+    if (get().projectPath) {
+      scheduleWorkspaceRescan(get, set);
+    }
 
-      set({ scanning: true });
-      const saved = { ...state.selectionOverrides };
-
-      try {
-        const result = await snapshotService.scan(state.projectPath, get().config);
-        set({ scannedFiles: result.files, root: result.root, selectionOverrides: saved, scanning: false, ...recompute(result.files, saved) });
-      } catch (e) {
-        console.error("Background rescan failed:", e);
-        set({ scanning: false });
-      }
-    }, 300);
+    try {
+      const settings = await settingsService.load();
+      settings.global_excludes = deduped;
+      await settingsService.save(settings);
+    } catch (e) {
+      console.error("Failed to save global excludes:", e);
+      throw e;
+    }
   },
 
   addGlobalExclude: async (ext) => {
-    const state = get();
-    const currentExcludes = state.config.global_excludes || [];
-    if (currentExcludes.includes(ext)) return;
+    const cleaned = ext.trim();
+    if (!cleaned) return;
+    const current = get().config.global_excludes || [];
+    if (current.includes(cleaned)) return;
+    await get().setGlobalExcludes([...current, cleaned]);
+  },
 
-    const newExcludes = [...currentExcludes, ext];
-    set({ config: { ...state.config, global_excludes: newExcludes } });
-
-    const updatedScanned = state.scannedFiles.map((f) =>
-      (f.name === ext || f.path.includes(ext) || f.name.endsWith(ext))
-        ? { ...f, ignored: true, included: false }
-        : f,
-    );
-    set({ scannedFiles: updatedScanned, ...recompute(updatedScanned, state.selectionOverrides) });
-
-    const settings = await settingsService.load();
-    settings.global_excludes = newExcludes;
-    await settingsService.save(settings);
+  removeGlobalExclude: async (ext) => {
+    const current = get().config.global_excludes || [];
+    await get().setGlobalExcludes(current.filter((e) => e !== ext));
   },
 
   setGeneratedOutputDir: (dir) => {
     set({ generatedOutputDir: dir });
-    settingsService.load().then((s) => { s.last_output_dir = dir; settingsService.save(s); });
+    settingsService
+      .load()
+      .then((s) => {
+        s.last_output_dir = dir;
+        return settingsService.save(s);
+      })
+      .catch((e) => console.debug("Skipped saving last_output_dir:", e));
   },
 
   setSearchQuery: (q) => set({ searchQuery: q }),
@@ -463,19 +565,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         line_threshold: config.line_threshold,
         excluded_paths: excludedPaths,
         force_included_paths: forceIncludedPaths,
+        global_excludes: config.global_excludes,
         output_file_name: options?.outputFileName,
       });
 
       set({ generating: false, progress: 100, stage: "Completed", result, outputPaths: result.output_paths, showSuccess: true });
 
       // Add to recent export dirs
-      settingsService.load().then((s) => {
-        const current = s.recent_export_dirs || [];
-        const deduped = [finalOutputDir, ...current.filter(d => d !== finalOutputDir)].slice(0, 10);
-        s.recent_export_dirs = deduped;
-        settingsService.save(s);
-        set({ recentExportDirs: deduped });
-      });
+      settingsService
+        .load()
+        .then((s) => {
+          const current = s.recent_export_dirs || [];
+          const deduped = [finalOutputDir, ...current.filter((d) => d !== finalOutputDir)].slice(0, 10);
+          s.recent_export_dirs = deduped;
+          set({ recentExportDirs: deduped });
+          return settingsService.save(s);
+        })
+        .catch((e) => console.debug("Skipped saving recent_export_dirs:", e));
 
       get().addRecentSnapshot({
         id: crypto.randomUUID(),
@@ -502,12 +608,28 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   pushWarning: (w) => set((s) => ({ warnings: [...s.warnings, w] })),
   dismissSuccess: () => set({ showSuccess: false, result: null, outputPaths: [], warnings: [] }),
 
-  reset: () => set({
-    projectPath: null, root: null, scannedFiles: [], scanning: false, scanError: null,
-    selectionOverrides: {}, config: { ...defaultConfig }, generatedOutputDir: null,
-    generating: false, progress: 0, stage: null, currentFile: null,
-    filesProcessed: 0, totalFiles: 0, estimatedRemaining: null,
-    warnings: [], result: null, showSuccess: false, outputPaths: [],
-    effectiveFiles: [], statistics: { ...zeroStats }, searchQuery: "",
-  }),
+  reset: () =>
+    set((s) => ({
+      projectPath: null,
+      root: null,
+      scannedFiles: [],
+      scanning: false,
+      scanError: null,
+      selectionOverrides: {},
+      config: { ...defaultConfig, global_excludes: s.config.global_excludes },
+      generating: false,
+      progress: 0,
+      stage: null,
+      currentFile: null,
+      filesProcessed: 0,
+      totalFiles: 0,
+      estimatedRemaining: null,
+      warnings: [],
+      result: null,
+      showSuccess: false,
+      outputPaths: [],
+      effectiveFiles: [],
+      statistics: { ...zeroStats },
+      searchQuery: "",
+    })),
 }));

@@ -14,8 +14,8 @@ struct ScanState {
 }
 
 #[tauri::command]
-fn scan_project_command(
-    state: tauri::State<ScanState>,
+async fn scan_project_command(
+    state: tauri::State<'_, ScanState>,
     project_path: String,
     respect_gitignore: Option<bool>,
     exclude_node_modules: Option<bool>,
@@ -23,9 +23,9 @@ fn scan_project_command(
     include_binary: Option<bool>,
     global_excludes: Option<Vec<String>>,
 ) -> Result<integration::commands::scan::AnalyzedProjectOutput, String> {
-    state
-        .cancel_token
-        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let cancel_token = state.cancel_token.clone();
+    cancel_token.store(false, std::sync::atomic::Ordering::Relaxed);
+
     let config = integration::commands::scan::ScanConfig {
         respect_gitignore: respect_gitignore.unwrap_or(true),
         exclude_node_modules: exclude_node_modules.unwrap_or(true),
@@ -33,8 +33,13 @@ fn scan_project_command(
         include_binary: include_binary.unwrap_or(false),
         global_excludes: global_excludes.unwrap_or_default(),
     };
-    let ap = scan_project(&project_path, &config, Some(state.cancel_token.clone()))?;
-    Ok(integration::commands::scan::AnalyzedProjectOutput::from(ap))
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let ap = scan_project(&project_path, &config, Some(cancel_token))?;
+        Ok(integration::commands::scan::AnalyzedProjectOutput::from(ap))
+    })
+    .await
+    .map_err(|e| format!("Scan task panicked: {}", e))?
 }
 
 #[tauri::command]
@@ -45,11 +50,13 @@ fn cancel_scan(state: tauri::State<ScanState>) {
 }
 
 #[tauri::command]
-fn generate_snapshot_command(
+async fn generate_snapshot_command(
     app: tauri::AppHandle,
     request: SnapshotRequest,
 ) -> Result<SnapshotResult, String> {
-    generate_snapshot(&app, request)
+    tauri::async_runtime::spawn_blocking(move || generate_snapshot(&app, request))
+        .await
+        .map_err(|e| format!("Snapshot generation task panicked: {}", e))?
 }
 
 #[tauri::command]

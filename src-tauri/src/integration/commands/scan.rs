@@ -138,6 +138,10 @@ pub fn scan_project(
         AnalyzerConfig {
             include_binary: config.include_binary,
             global_excludes: config.global_excludes.clone(),
+            compute_hashes: false,
+            skip_excluded_reads: false,
+            force_included_paths: Default::default(),
+            excluded_paths: Default::default(),
             cancel: cancel_token,
         },
     );
